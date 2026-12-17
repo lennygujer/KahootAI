@@ -8,6 +8,7 @@ and gives us a normal Python object, so we never have to parse text by hand.
 from __future__ import annotations
 
 import base64
+import json
 from typing import Literal
 
 import anthropic
@@ -118,3 +119,67 @@ class KahootSolver:
         if response.parsed_output is None:
             raise RuntimeError(f"No structured answer (stop_reason={response.stop_reason}).")
         return response.parsed_output
+
+
+class ClaudeCodeSolver:
+    """Uses the Claude Code command line tool (`claude -p`) instead of the API.
+
+    Claude Code signs in with your normal Claude account (Pro/Max plan), so
+    the requests count against your plan's usage limits like chatting does -
+    no API key and no API credits needed. Install Claude Code and run
+    `claude` once to log in before using this.
+    """
+
+    def __init__(self, model: str | None = None, effort: str = "low", timeout: float = 120):
+        import shutil
+
+        self.exe = shutil.which("claude")
+        if self.exe is None:
+            raise FileNotFoundError(
+                "Claude Code (`claude`) was not found. Install it, open a new terminal "
+                "and run `claude` once to log in."
+            )
+        self.model = model
+        self.effort = effort
+        self.timeout = timeout
+
+    def command(self) -> list[str]:
+        from anthropic.lib._parse._transform import to_json_output_format
+
+        schema = to_json_output_format(KahootReading)["schema"]
+        cmd = [
+            self.exe, "-p",
+            "Read the screenshot screen.png in the current folder. Which answer is correct?",
+            "--system-prompt", SYSTEM_PROMPT,
+            "--tools", "Read",
+            "--allowedTools", "Read",
+            "--output-format", "json",
+            "--json-schema", json.dumps(schema),
+            "--no-session-persistence",
+            "--effort", self.effort,
+        ]
+        if self.model:
+            cmd += ["--model", self.model]
+        return cmd
+
+    def solve(self, png_bytes: bytes) -> KahootReading:
+        import subprocess
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "screen.png").write_bytes(png_bytes)
+            proc = subprocess.run(
+                self.command(), cwd=folder, capture_output=True, text=True,
+                encoding="utf-8", timeout=self.timeout,
+            )
+        try:
+            data = json.loads(proc.stdout)
+        except json.JSONDecodeError:
+            raise RuntimeError(
+                f"Claude Code failed (exit {proc.returncode}): "
+                f"{(proc.stderr or proc.stdout).strip()[:500]}"
+            ) from None
+        if data.get("is_error") or data.get("structured_output") is None:
+            raise RuntimeError(f"Claude Code error: {str(data.get('result'))[:500]}")
+        return KahootReading.model_validate(data["structured_output"])

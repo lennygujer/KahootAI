@@ -8,6 +8,8 @@
 from __future__ import annotations
 
 import argparse
+import os
+import subprocess
 import sys
 import time
 from datetime import datetime
@@ -18,7 +20,7 @@ from PIL import Image
 
 from .capture import ChangeDetector, Region, ScreenRecorder, to_png_bytes
 from .log import ResultLog, summarize
-from .solver import MODEL, SHAPES, KahootReading, KahootSolver, RefusedError
+from .solver import MODEL, SHAPES, ClaudeCodeSolver, KahootReading, KahootSolver, RefusedError
 
 ANSI = {"red": "\033[41m", "blue": "\033[44m", "yellow": "\033[43m", "green": "\033[42m"}
 RESET = "\033[0m"
@@ -61,17 +63,26 @@ def solve_and_log(solver: KahootSolver, image: Image.Image, log: ResultLog | Non
     except anthropic.APIStatusError as err:
         print(f"  ! API error {err.status_code}: {err.message}")
         return
+    except (RuntimeError, subprocess.TimeoutExpired) as err:
+        print(f"  ! {err}")
+        return
     seconds = time.perf_counter() - start
     show(reading, seconds)
     if log is not None and reading.is_question:
         log.add(reading, seconds, shot)
 
 
+def make_solver(args: argparse.Namespace):
+    if args.backend == "api":
+        return KahootSolver(model=args.model or MODEL, effort=args.effort)
+    return ClaudeCodeSolver(model=args.model, effort=args.effort)
+
+
 def cmd_watch(args: argparse.Namespace) -> None:
     region = Region.parse(args.region) if args.region else None
     recorder = ScreenRecorder(monitor=args.monitor, region=region)
     detector = ChangeDetector(threshold=args.threshold)
-    solver = KahootSolver(model=args.model, effort=args.effort)
+    solver = make_solver(args)
 
     session = Path("results") / datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
     log = ResultLog(session)
@@ -95,7 +106,7 @@ def cmd_watch(args: argparse.Namespace) -> None:
 
 
 def cmd_solve(args: argparse.Namespace) -> None:
-    solver = KahootSolver(model=args.model, effort=args.effort)
+    solver = make_solver(args)
     log = ResultLog(Path(args.log)) if args.log else None
     for path in args.images:
         print(f"== {path}")
@@ -120,7 +131,11 @@ def main(argv: list[str] | None = None) -> None:
     sub = parser.add_subparsers(dest="command", required=True)
 
     def ai_options(p: argparse.ArgumentParser) -> None:
-        p.add_argument("--model", default=MODEL, help=f"Claude model (default {MODEL})")
+        p.add_argument("--backend", default="claude-code", choices=["claude-code", "api"],
+                       help="claude-code = use your Claude plan via the Claude Code app "
+                            "(default, no API credits); api = Claude API with an API key")
+        p.add_argument("--model", help="model, e.g. sonnet or opus (default: Claude Code's "
+                                       f"default, or {MODEL} for the API)")
         p.add_argument("--effort", default="low", choices=["low", "medium", "high", "xhigh", "max"],
                        help="how hard the model thinks; higher = slower but maybe more accurate")
 
@@ -145,8 +160,13 @@ def main(argv: list[str] | None = None) -> None:
     e.set_defaults(func=cmd_evaluate)
 
     args = parser.parse_args(argv)
+    if sys.platform == "win32":
+        os.system("")  # turns on coloured output in older Windows terminals
     try:
         args.func(args)
+    except FileNotFoundError as err:
+        print(err)
+        return 1
     except TypeError as err:
         if "authentication" not in str(err):
             raise

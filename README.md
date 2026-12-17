@@ -5,7 +5,8 @@ watching the screen?**
 
 The program takes a screenshot of the screen every second. When the screen
 changes (a new question appears), it sends the screenshot to an AI model
-(Claude, by Anthropic). The model reads the question and the four coloured
+(Claude, by Anthropic), using your normal Claude plan through Claude Code.
+The model reads the question and the four coloured
 answer tiles and says which one it thinks is correct and how sure it is. The
 answer appears in the terminal in the matching colour and shape, and is saved
 to a CSV file so we can measure accuracy afterwards.
@@ -46,39 +47,86 @@ to a CSV file so we can measure accuracy afterwards.
 | File | What it does |
 |---|---|
 | `kahoot_ai/capture.py` | "Screen recording": screenshots with `mss`, and a change detector that compares small grayscale thumbnails so the timer or mouse don't trigger new requests |
-| `kahoot_ai/solver.py` | Sends the image to Claude and forces a JSON reply that matches the `KahootReading` schema (structured outputs) |
+| `kahoot_ai/solver.py` | Sends the image to Claude and forces a JSON reply that matches the `KahootReading` schema (structured outputs). `ClaudeCodeSolver` runs `claude -p` (your plan); `KahootSolver` uses the API |
 | `kahoot_ai/log.py` | Writes every answer to `results/<session>/results.csv` and computes accuracy |
 | `kahoot_ai/__main__.py` | Command line: `watch`, `solve`, `evaluate` |
 | `samples/make_sample.py` | Draws a fake question screen for testing without a live game |
 | `docs/project_report.md` | Template for the written part of the school project |
 
-## Setup
+## Setup on Windows (uses your normal Claude plan, no API credits)
 
-You need Python 3.10+ and access to the Claude API.
+By default the program talks to Claude through **Claude Code**, Anthropic's
+command line app. Claude Code signs in with your normal Claude account, so each
+question counts against your plan's usage limits, like a chat message, and
+costs no API credits. You need a paid plan that includes Claude Code (Pro or
+Max). The free plan doesn't include it.
 
-```bash
+Open **PowerShell** and run these steps once:
+
+**1. Install Python and Git** (or download them from python.org and git-scm.com;
+if you use the Python installer, tick "Add python.exe to PATH"):
+
+```powershell
+winget install Python.Python.3.13 Git.Git
+```
+
+**2. Install Claude Code:**
+
+```powershell
+irm https://claude.ai/install.ps1 | iex
+```
+
+Close PowerShell and open a new window so the new commands are found.
+
+**3. Log in to Claude Code with your Claude account.** Run `claude`, choose
+"Claude account with subscription" and log in in the browser. Then type
+`/exit`.
+
+```powershell
+claude
+```
+
+**4. Download the project and install it:**
+
+```powershell
+git clone -b claude/kind-gauss-qs3sv3 https://github.com/lennygujer/KahootAI.git
+```
+
+```powershell
+cd KahootAI
+```
+
+```powershell
 python -m venv .venv
 ```
 
-```bash
-source .venv/bin/activate      # Windows: .venv\Scripts\activate
+```powershell
+.venv\Scripts\Activate.ps1
 ```
 
-```bash
+If PowerShell says running scripts is disabled, run
+`Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once and try again.
+
+```powershell
 pip install -r requirements.txt
 ```
 
-Credentials: the simplest way is the browser sign-in `ant auth login` (the
-Anthropic CLI, uses a Claude Console account). Alternatively create an API key
-in the [Claude Console](https://console.anthropic.com/) and set it:
+**Important:** do not set an `ANTHROPIC_API_KEY` environment variable. If one is set,
+Claude Code uses the key and bills API credits instead of your plan. Check with
+`echo $env:ANTHROPIC_API_KEY`; it should print nothing.
 
-```bash
-export ANTHROPIC_API_KEY=...   # Windows PowerShell: $env:ANTHROPIC_API_KEY="..."
-```
+Each new PowerShell window: `cd KahootAI` and `.venv\Scripts\Activate.ps1`
+before running the commands below.
 
-Never put the key in the code or commit it.
+### Alternative: Claude API (uses credits)
 
-On macOS you have to allow screen recording for your terminal once
+`--backend api` calls the Claude API directly with the Python SDK. That needs
+API credits and an API key from the [Claude Console](https://console.anthropic.com/)
+(`$env:ANTHROPIC_API_KEY="..."`). It skips starting Claude Code, so it can be a
+bit faster.
+
+On macOS/Linux the steps are the same, with `source .venv/bin/activate`. On
+macOS you also have to allow screen recording for your terminal once
 (System Settings → Privacy & Security → Screen Recording).
 
 ## Usage
@@ -106,6 +154,8 @@ Useful options:
 - `--interval 0.5` – take screenshots more often.
 - `--threshold 0.05` – react to smaller changes (lower = more sensitive).
 - `--effort medium` – let the model think more (slower, maybe more accurate). Default is `low` because Kahoot only gives you ~20 seconds.
+- `--model sonnet` – choose the model (`sonnet` is fast, `opus` is the strongest). Default: your Claude Code default.
+- `--backend api` – use the Claude API instead of your Claude plan (see above).
 
 **3. Evaluate:** after the quiz, open `results/<session>/results.csv`, fill in
 the `correct_color` column (red/blue/yellow/green) with the answers Kahoot

@@ -81,3 +81,27 @@ def test_solver_sends_image_and_returns_parsed_output():
     assert content[0]["type"] == "image"
     assert calls["output_format"] is KahootReading
     assert calls["output_config"] == {"effort": "low"}
+
+
+def test_claude_code_solver_parses_structured_output(monkeypatch):
+    import json
+    import shutil
+    import subprocess
+
+    from kahoot_ai.solver import ClaudeCodeSolver
+
+    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/claude")
+    seen = {}
+
+    def fake_run(cmd, cwd, **kwargs):
+        import os
+        seen["cmd"] = cmd
+        seen["has_image"] = os.path.exists(os.path.join(cwd, "screen.png"))
+        out = {"is_error": False, "structured_output": reading().model_dump()}
+        return SimpleNamespace(stdout=json.dumps(out), stderr="", returncode=0)
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    result = ClaudeCodeSolver(model="sonnet").solve(b"png")
+    assert result.best_color == "blue"
+    assert seen["has_image"]
+    assert "--json-schema" in seen["cmd"] and "sonnet" in seen["cmd"]
